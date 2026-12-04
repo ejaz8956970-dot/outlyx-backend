@@ -9,6 +9,7 @@ app.use(express.json());
 const PORT = process.env.PORT || 3000;
 const ADMIN_SECRET = process.env.ADMIN_SECRET;
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY;
+const YOUTUBE_API_KEY = process.env.YOUTUBE_API_KEY;
 const GEMINI_MODEL = "gemini-3.5-flash-lite";
 
 function verifyAdmin(req, res, next) {
@@ -20,9 +21,7 @@ function verifyAdmin(req, res, next) {
 }
 
 async function askGeminiJSON(prompt) {
-  if (!GEMINI_API_KEY) {
-    throw new Error("GEMINI_API_KEY missing on Render");
-  }
+  if (!GEMINI_API_KEY) throw new Error("GEMINI_API_KEY missing on Render");
   const geminiRes = await fetch(
     `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${GEMINI_API_KEY.trim()}`,
     {
@@ -35,9 +34,7 @@ async function askGeminiJSON(prompt) {
     }
   );
   const data = await geminiRes.json();
-  if (!geminiRes.ok) {
-    throw new Error(data?.error?.message || "Gemini API error");
-  }
+  if (!geminiRes.ok) throw new Error(data?.error?.message || "Gemini API error");
   const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || "";
   return JSON.parse(rawText.replace(/```json|```/g, "").trim());
 }
@@ -46,7 +43,71 @@ app.get("/", (req, res) => {
   res.json({ ok: true, service: "Outlyx PRO Backend", status: "Online" });
 });
 
-// 1. Real Gemini AI Keyword Demand & Volume
+// 1. Live YouTube Research (Shorts & Videos with Real VPH & Outlier Score)
+app.post("/api/pro/research", verifyAdmin, async (req, res) => {
+  const { query, type = "shorts" } = req.body;
+  if (!query) return res.status(400).json({ ok: false, error: "Search query is required" });
+  if (!YOUTUBE_API_KEY) return res.status(500).json({ ok: false, error: "YOUTUBE_API_KEY missing on Render" });
+
+  try {
+    const key = YOUTUBE_API_KEY.trim();
+    const q = type === "shorts" ? `${query} #shorts` : query;
+    const duration = type === "shorts" ? "short" : "any";
+
+    const searchUrl = `https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&maxResults=12&order=viewCount&videoDuration=${duration}&q=${encodeURIComponent(q)}&key=${key}`;
+    const searchRes = await fetch(searchUrl);
+    const searchData = await searchRes.json();
+    if (!searchRes.ok) throw new Error(searchData?.error?.message || "YouTube Search API error");
+
+    const videoIds = (searchData.items || []).map((i) => i.id?.videoId).filter(Boolean);
+    if (!videoIds.length) return res.json({ ok: true, items: [] });
+
+    const vidsUrl = `https://www.googleapis.com/youtube/v3/videos?part=snippet,statistics&id=${videoIds.join(",")}&key=${key}`;
+    const vidsRes = await fetch(vidsUrl);
+    const vidsData = await vidsRes.json();
+
+    const channelIds = [...new Set((vidsData.items || []).map((v) => v.snippet?.channelId).filter(Boolean))];
+    const chanMap = {};
+    if (channelIds.length) {
+      const chUrl = `https://www.googleapis.com/youtube/v3/channels?part=statistics&id=${channelIds.join(",")}&key=${key}`;
+      const chRes = await fetch(chUrl);
+      const chData = await chRes.json();
+      (chData.items || []).forEach((c) => {
+        chanMap[c.id] = Number(c.statistics?.subscriberCount || 0);
+      });
+    }
+
+    const items = (vidsData.items || []).map((v) => {
+      const views = Number(v.statistics?.viewCount || 0);
+      const subs = chanMap[v.snippet?.channelId] || 0;
+      const publishedAt = v.snippet?.publishedAt;
+      const hours = Math.max(1, (Date.now() - new Date(publishedAt).getTime()) / 3600000);
+      const vph = Math.round(views / hours);
+      const outlier = subs > 0 ? +(views / subs).toFixed(1) : 1.0;
+
+      return {
+        videoId: v.id,
+        title: v.snippet?.title || "",
+        channelTitle: v.snippet?.channelTitle || "",
+        thumbnail: v.snippet?.thumbnails?.high?.url || v.snippet?.thumbnails?.medium?.url || "",
+        views,
+        subscribers: subs,
+        vph,
+        outlier,
+        publishedAt,
+        url: type === "shorts" ? `https://www.youtube.com/shorts/${v.id}` : `https://www.youtube.com/watch?v=${v.id}`
+      };
+    });
+
+    items.sort((a, b) => b.outlier - a.outlier);
+    res.json({ ok: true, items });
+  } catch (err) {
+    console.error("YouTube Research Error:", err);
+    res.status(500).json({ ok: false, error: err.message || "YouTube fetch failed" });
+  }
+});
+
+// 2. Real Gemini AI Keyword Demand & Volume
 app.post("/api/pro/demand", verifyAdmin, async (req, res) => {
   const { keyword } = req.body;
   if (!keyword) return res.status(400).json({ ok: false, error: "Keyword is required" });
@@ -70,7 +131,7 @@ app.post("/api/pro/demand", verifyAdmin, async (req, res) => {
   }
 });
 
-// 2. Real Gemini AI Viral Hooks & Script
+// 3. Real Gemini AI Viral Hooks & Script
 app.post("/api/pro/ai-hooks", verifyAdmin, async (req, res) => {
   const { title, videoId } = req.body;
   if (!title) return res.status(400).json({ ok: false, error: "Video title is required" });
@@ -90,29 +151,19 @@ app.post("/api/pro/ai-hooks", verifyAdmin, async (req, res) => {
   }
 });
 
-// 3. 10-Min Auto Shorts Clipper
+// 4. 10-Min Auto Shorts Clipper
 app.post("/api/pro/clip-shorts", verifyAdmin, async (req, res) => {
   const { videoId, lengthSeconds } = req.body;
   if (Number(lengthSeconds) > 600) {
     return res.status(400).json({ ok: false, error: "Video exceeds 10-minute (600s) limit" });
   }
-  res.json({
-    ok: true,
-    videoId,
-    maxDurationSeconds: 600,
-    status: "Queued for 9:16 vertical crop"
-  });
+  res.json({ ok: true, videoId, maxDurationSeconds: 600, status: "Queued for 9:16 vertical crop" });
 });
 
-// 4. Track Live VPH
+// 5. Track Live VPH
 app.post("/api/pro/track-vph", verifyAdmin, async (req, res) => {
   const { videoId, views } = req.body;
-  res.json({
-    ok: true,
-    videoId,
-    views,
-    trackedAt: new Date().toISOString()
-  });
+  res.json({ ok: true, videoId, views, trackedAt: new Date().toISOString() });
 });
 
 app.listen(PORT, () => {
