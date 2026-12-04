@@ -46,32 +46,44 @@ app.post("/api/pro/ai-hooks", verifyAdmin, async (req, res) => {
   }
 
   try {
-    const prompt = `You are a viral YouTube strategist. For a video titled "${title}", write 3 scroll-stopping viral hooks (under 15 words each) and 1 short 15-second intro script. Return ONLY valid JSON in this exact format without markdown fences: {"hooks": ["Hook 1", "Hook 2", "Hook 3", "Intro Script: ..."]}`;
+    const prompt = `You are a viral YouTube strategist. For a video titled "${title}", write 3 scroll-stopping viral hooks (under 15 words each) and 1 short 15-second intro script. Return ONLY valid JSON: {"hooks": ["Hook 1", "Hook 2", "Hook 3", "Intro Script: ..."]}`;
 
     const geminiRes = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${GEMINI_API_KEY}`,
+      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${GEMINI_API_KEY.trim()}`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          contents: [{ parts: [{ text: prompt }] }]
+          contents: [{ parts: [{ text: prompt }] }],
+          generationConfig: { responseMimeType: "application/json" }
         })
       }
     );
 
     const data = await geminiRes.json();
+
+    if (!geminiRes.ok) {
+      return res.status(500).json({
+        ok: false,
+        error: data?.error?.message || "Gemini API error"
+      });
+    }
+
     const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || "";
     const cleaned = rawText.replace(/```json|```/g, "").trim();
-    const parsed = JSON.parse(cleaned);
 
-    res.json({
-      ok: true,
-      videoId,
-      hooks: Array.isArray(parsed.hooks) ? parsed.hooks : [cleaned]
-    });
+    let hooks = [];
+    try {
+      const parsed = JSON.parse(cleaned);
+      hooks = Array.isArray(parsed.hooks) ? parsed.hooks : [cleaned];
+    } catch {
+      hooks = cleaned.split("\n").filter(Boolean);
+    }
+
+    res.json({ ok: true, videoId, hooks });
   } catch (err) {
     console.error("Gemini Error:", err);
-    res.status(500).json({ ok: false, error: "Gemini AI generation failed. Check API key or try again." });
+    res.status(500).json({ ok: false, error: err.message || "Server error" });
   }
 });
 
