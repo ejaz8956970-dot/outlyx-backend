@@ -49,7 +49,7 @@ app.post("/api/pro/ai-hooks", verifyAdmin, async (req, res) => {
     const prompt = `You are a viral YouTube strategist. For a video titled "${title}", write 3 scroll-stopping viral hooks (under 15 words each) and 1 short 15-second intro script. Return ONLY valid JSON: {"hooks": ["Hook 1", "Hook 2", "Hook 3", "Intro Script: ..."]}`;
 
     const geminiRes = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${GEMINI_API_KEY.trim()}`,
+      `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${GEMINI_API_KEY.trim()}`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
