@@ -44,24 +44,57 @@ app.get("/", (req, res) => {
   res.json({ ok: true, service: "Outlyx PRO Backend", status: "Online" });
 });
 
-// 0. Verify PRO Unlock Code (Extension Popup se call hoga)
+// 0. Verify PRO Unlock Code
 app.post("/verify-code", (req, res) => {
   const code = String(req.body?.code || "").trim();
   if (!code) {
     return res.status(400).json({ ok: false, valid: false, message: "Please enter a code." });
   }
-
   const isValidPro = PRO_CODE && code === PRO_CODE.trim();
   const isValidAdmin = ADMIN_SECRET && code === ADMIN_SECRET.trim();
-
   if (isValidPro || isValidAdmin) {
     return res.json({ ok: true, valid: true, isPro: true, message: "PRO Unlocked!" });
   }
-
   return res.status(401).json({ ok: false, valid: false, message: "Invalid PRO code!" });
 });
 
-// 1. Live YouTube Research (Shorts & Videos with Real VPH & Outlier Score)
+// 0.5 YouTube Studio AI Co-Pilot (Titles, Description, Tags & SEO Score)
+app.post("/api/pro/studio-seo", async (req, res) => {
+  const { title = "", description = "" } = req.body;
+  if (!title.trim()) {
+    return res.status(400).json({ ok: false, error: "Please enter a video title first." });
+  }
+
+  try {
+    const prompt = `You are an expert YouTube SEO strategist (like VidIQ Pro).
+Analyze this YouTube video:
+Title: "${title}"
+Description: "${description}"
+
+Match the same language/style as the title (e.g., Roman Urdu, Urdu, or English).
+Return ONLY valid JSON in this exact format:
+{
+  "seoScore": 78,
+  "titles": ["Viral high-CTR title 1", "Viral high-CTR title 2", "Viral high-CTR title 3"],
+  "description": "SEO-optimized 2-3 line description with 5 relevant hashtags at the end",
+  "tags": ["tag 1", "tag 2", "tag 3", "tag 4", "tag 5", "tag 6", "tag 7", "tag 8", "tag 9", "tag 10"]
+}`;
+    const parsed = await askGeminiJSON(prompt);
+
+    res.json({
+      ok: true,
+      seoScore: Number(parsed.seoScore) || 75,
+      titles: Array.isArray(parsed.titles) ? parsed.titles : [],
+      description: parsed.description || "",
+      tags: Array.isArray(parsed.tags) ? parsed.tags : []
+    });
+  } catch (err) {
+    console.error("Studio SEO Error:", err);
+    res.status(500).json({ ok: false, error: err.message || "AI generation failed" });
+  }
+});
+
+// 1. Live YouTube Research
 app.post("/api/pro/research", verifyAdmin, async (req, res) => {
   const { query, type = "shorts" } = req.body;
   if (!query) return res.status(400).json({ ok: false, error: "Search query is required" });
