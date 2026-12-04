@@ -8,6 +8,7 @@ app.use(express.json());
 
 const PORT = process.env.PORT || 3000;
 const ADMIN_SECRET = process.env.ADMIN_SECRET;
+const PRO_CODE = process.env.PRO_CODE;
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY;
 const YOUTUBE_API_KEY = process.env.YOUTUBE_API_KEY;
 const GEMINI_MODEL = "gemini-3.5-flash-lite";
@@ -41,6 +42,23 @@ async function askGeminiJSON(prompt) {
 
 app.get("/", (req, res) => {
   res.json({ ok: true, service: "Outlyx PRO Backend", status: "Online" });
+});
+
+// 0. Verify PRO Unlock Code (Extension Popup se call hoga)
+app.post("/verify-code", (req, res) => {
+  const code = String(req.body?.code || "").trim();
+  if (!code) {
+    return res.status(400).json({ ok: false, valid: false, message: "Please enter a code." });
+  }
+
+  const isValidPro = PRO_CODE && code === PRO_CODE.trim();
+  const isValidAdmin = ADMIN_SECRET && code === ADMIN_SECRET.trim();
+
+  if (isValidPro || isValidAdmin) {
+    return res.json({ ok: true, valid: true, isPro: true, message: "PRO Unlocked!" });
+  }
+
+  return res.status(401).json({ ok: false, valid: false, message: "Invalid PRO code!" });
 });
 
 // 1. Live YouTube Research (Shorts & Videos with Real VPH & Outlier Score)
