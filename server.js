@@ -8,8 +8,8 @@ app.use(express.json());
 
 const PORT = process.env.PORT || 3000;
 const ADMIN_SECRET = process.env.ADMIN_SECRET;
+const GEMINI_API_KEY = process.env.GEMINI_API_KEY;
 
-// Secret Admin Key Middleware (Sirf sahi key wale hi PRO routes use kar sakenge)
 function verifyAdmin(req, res, next) {
   const token = req.headers["x-admin-secret"];
   if (!ADMIN_SECRET || token !== ADMIN_SECRET) {
@@ -18,12 +18,11 @@ function verifyAdmin(req, res, next) {
   next();
 }
 
-// Health Check Route
 app.get("/", (req, res) => {
   res.json({ ok: true, service: "Outlyx PRO Backend", status: "Online" });
 });
 
-// 1. Keyword Demand & Volume (Google Trends + Top Videos Demand Score)
+// 1. Keyword Demand & Volume
 app.post("/api/pro/demand", verifyAdmin, async (req, res) => {
   const { keyword } = req.body;
   if (!keyword) return res.status(400).json({ ok: false, error: "Keyword is required" });
@@ -37,21 +36,46 @@ app.post("/api/pro/demand", verifyAdmin, async (req, res) => {
   });
 });
 
-// 2. AI Viral Hooks & Script
+// 2. Real Gemini AI Viral Hooks & Script
 app.post("/api/pro/ai-hooks", verifyAdmin, async (req, res) => {
   const { title, videoId } = req.body;
-  res.json({
-    ok: true,
-    videoId,
-    hooks: [
-      `Nobody is talking about this trick in "${title}"...`,
-      `Stop doing this before your next upload!`,
-      `I tested "${title}" so you don't have to — here's what happened.`
-    ]
-  });
+  if (!title) return res.status(400).json({ ok: false, error: "Video title is required" });
+
+  if (!GEMINI_API_KEY) {
+    return res.status(500).json({ ok: false, error: "GEMINI_API_KEY missing on Render" });
+  }
+
+  try {
+    const prompt = `You are a viral YouTube strategist. For a video titled "${title}", write 3 scroll-stopping viral hooks (under 15 words each) and 1 short 15-second intro script. Return ONLY valid JSON in this exact format without markdown fences: {"hooks": ["Hook 1", "Hook 2", "Hook 3", "Intro Script: ..."]}`;
+
+    const geminiRes = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${GEMINI_API_KEY}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: prompt }] }]
+        })
+      }
+    );
+
+    const data = await geminiRes.json();
+    const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || "";
+    const cleaned = rawText.replace(/```json|```/g, "").trim();
+    const parsed = JSON.parse(cleaned);
+
+    res.json({
+      ok: true,
+      videoId,
+      hooks: Array.isArray(parsed.hooks) ? parsed.hooks : [cleaned]
+    });
+  } catch (err) {
+    console.error("Gemini Error:", err);
+    res.status(500).json({ ok: false, error: "Gemini AI generation failed. Check API key or try again." });
+  }
 });
 
-// 3. 10-Min Auto Shorts Clipper (Strict <= 600s limit)
+// 3. 10-Min Auto Shorts Clipper
 app.post("/api/pro/clip-shorts", verifyAdmin, async (req, res) => {
   const { videoId, lengthSeconds } = req.body;
   if (Number(lengthSeconds) > 600) {
